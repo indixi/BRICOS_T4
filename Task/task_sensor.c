@@ -7,7 +7,7 @@
 
 #include "driver_ms5837.h"
 #include "driver_power.h"
-#include "driver_dht11.h"
+#include "driver_sht30.h"
 #include "driver_imu.h"
 
 #include "sys_mode_manager.h"
@@ -18,7 +18,7 @@
 #include "task_sensor.h"
 
 
-#define CABIN_HUMI_LEAK_THRESHOLD  85  // 舱内湿度大于 85% 判定为漏水预警
+#define CABIN_HUMI_LEAK_THRESHOLD  85.0f  // 舱内湿度大于 85% 判定为漏水预警
 #define IMU_FUSE_RP_DIFF_THRESHOLD_DEG   (8.0f)   // roll/pitch 差值阈值（单位：度）
 #define IMU_FUSE_CONTINUOUS_FAIL_LIMIT    (3u)     // 连续超限次数门限
 
@@ -371,7 +371,9 @@ static void vTask_Power_Core(void *pvParameters)
 }
 
 /* =========================================================
- * 任务 4：DHT11 舱内温湿度任务 (环境安全监控)
+ * 任务 4：舱内温湿度任务 (环境安全监控)
+ * T4 底板使用板载 SHT30 (I2C, PB8/PB9)，取代旧版 DHT11。
+ * 为不改动任务监控/栈水位上报协议，任务 ID、句柄等仍沿用 DHT11 命名。
  * 升级：加入了基于高湿度的辅助漏水预警判断
  * ========================================================= */
 static void vTask_DHT11_Core(void *pvParameters)
@@ -379,20 +381,32 @@ static void vTask_DHT11_Core(void *pvParameters)
     TickType_t xLastWakeTime = xTaskGetTickCount();
     const TickType_t xFrequency = pdMS_TO_TICKS(2000);
 
-    uint8_t t_val = 0;
-    uint8_t h_val = 0;
+    float t_val = 0.0f;
+    float h_val = 0.0f;
     bool is_already_leaking = false;
+    uint8_t fail_count = 0;
+    sht30_status_t st;
 
     while (1)
     {
-        // 1. 发起通信并让出 CPU
-        Driver_DHT11_Read_Data(&t_val, &h_val); 
-        // vTaskDelay(pdMS_TO_TICKS(20)); 
-        bsp_delay_ms(30); // DHT11 需要至少 18ms 的等待时间，给它充足的时间完成测量并准备好数据
-        
+        // 1. 发起单次测量，测量期间让出 CPU（不拉伸时钟，未完成时读会 NACK）
+        st = Driver_SHT30_StartMeasure();
+        if (st == SHT30_OK) {
+            vTaskDelay(pdMS_TO_TICKS(SHT30_MEAS_TIME_MS));
+            st = Driver_SHT30_ReadMeasure(&t_val, &h_val);
+        }
+
+        if (st != SHT30_OK) {
+            // 连续失败只每 10 次(约 20s)报一次，避免刷屏
+            if ((fail_count++ % 10U) == 0U) {
+                LOG_WARNING("Cabin SHT30 read failed: %s", Driver_SHT30_StatusString(st));
+            }
+        }
+
         // 2. 读取成功
-        if (Driver_DHT11_Read_Data(&t_val, &h_val) == 0) 
+        if (st == SHT30_OK)
         {
+            fail_count = 0;
             //拉取全局快照，看看其他传感器有没有触发过漏水
             Bot_State_LeakStatus_Pull(&is_already_leaking);
             
@@ -401,12 +415,12 @@ static void vTask_DHT11_Core(void *pvParameters)
             bool is_now_leaking = is_already_leaking || (h_val >= CABIN_HUMI_LEAK_THRESHOLD);
             
             //把温湿度和融合后的漏水状态一起安全地推入池中
-            Bot_State_Push_CabinEnv((float)t_val, (float)h_val, is_now_leaking);
+            Bot_State_Push_CabinEnv(t_val, h_val, is_now_leaking);
 
             if (is_now_leaking) {
-                LOG_WARNING("Cabin DHT11 - LEAK DETECTED! Temp: %d C, Humi: %d%%", t_val, h_val);
+                LOG_WARNING("Cabin SHT30 - LEAK DETECTED! Temp: %.1f C, Humi: %.1f%%", t_val, h_val);
             } else {
-                LOG_INFO( "Cabin DHT11 - Temp: %d C, Humi: %d%%, Safe.", t_val, h_val);
+                LOG_INFO("Cabin SHT30 - Temp: %.1f C, Humi: %.1f%%, Safe.", t_val, h_val);
             }
         }
 

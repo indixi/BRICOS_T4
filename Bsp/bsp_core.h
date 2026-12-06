@@ -48,6 +48,7 @@ typedef enum {
 /* --- 软件 I2C 总线枚举 --- */
 typedef enum {
     BSP_I2C_MS5837 = 0,  // 对应 PB6/PB7 (如 MS5837 水压计)
+    BSP_I2C_SHT30,       // 对应 PB8/PB9 (板载 SHT30 温湿度，地址 0x44)
     BSP_I2C_MAX
 } bsp_i2c_bus_t;
 

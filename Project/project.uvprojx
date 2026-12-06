@@ -819,14 +819,14 @@
               <FilePath>..\Driver\driver_hydrocore.h</FilePath>
             </File>
             <File>
-              <FileName>driver_dht11.c</FileName>
+              <FileName>driver_sht30.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Driver\driver_dht11.c</FilePath>
+              <FilePath>..\Driver\driver_sht30.c</FilePath>
             </File>
             <File>
-              <FileName>driver_dht11.h</FileName>
+              <FileName>driver_sht30.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\Driver\driver_dht11.h</FilePath>
+              <FilePath>..\Driver\driver_sht30.h</FilePath>
             </File>
             <File>
               <FileName>driver_imu.c</FileName>

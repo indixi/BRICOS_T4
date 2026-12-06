@@ -26,6 +26,14 @@ static const i2c_hw_info_t s_i2c_hw_info[BSP_I2C_MAX] = {
         .sda_rcc  = RCC_AHB1Periph_GPIOB,
         .sda_port = GPIOB,
         .sda_pin  = GPIO_Pin_7
+    },
+    [BSP_I2C_SHT30] = {
+        .scl_rcc  = RCC_AHB1Periph_GPIOB,
+        .scl_port = GPIOB,
+        .scl_pin  = GPIO_Pin_8,
+        .sda_rcc  = RCC_AHB1Periph_GPIOB,
+        .sda_port = GPIOB,
+        .sda_pin  = GPIO_Pin_9
     }
     // 如果未来有 BSP_I2C_2，直接在这里加一条配置即可，下面的逻辑代码一行都不用改！
 };
@@ -190,6 +198,36 @@ bool bsp_i2c_mem_write(bsp_i2c_bus_t bus, uint8_t dev_addr, uint8_t reg_addr, ui
             return false;
         }
     }
+    bsp_i2c_stop(bus);
+    return true;
+}
+
+// 直接写：START + 地址(写) + data[0..len-1] + STOP，不带寄存器地址（如 SHT30 的 16 位命令）
+bool bsp_i2c_write(bsp_i2c_bus_t bus, uint8_t dev_addr, const uint8_t *data, uint16_t len)
+{
+    if (bus >= BSP_I2C_MAX || (data == NULL && len != 0)) return false;
+
+    bsp_i2c_start(bus);
+    if (!bsp_i2c_send_byte(bus, dev_addr & 0xFE)) { bsp_i2c_stop(bus); return false; }
+    for (uint16_t i = 0; i < len; i++) {
+        if (!bsp_i2c_send_byte(bus, data[i])) { bsp_i2c_stop(bus); return false; }
+    }
+    bsp_i2c_stop(bus);
+    return true;
+}
+
+// 直接读：START + 地址(读) + 读 len 字节(最后一个 NACK) + STOP，不先写寄存器地址
+// 设备未就绪时(如 SHT30 测量未完成)会对读地址回 NACK，此时返回 false
+bool bsp_i2c_read(bsp_i2c_bus_t bus, uint8_t dev_addr, uint8_t *data, uint16_t len)
+{
+    if (bus >= BSP_I2C_MAX || data == NULL || len == 0) return false;
+
+    bsp_i2c_start(bus);
+    if (!bsp_i2c_send_byte(bus, dev_addr | 0x01)) { bsp_i2c_stop(bus); return false; }
+    for (uint16_t i = 0; i < len - 1; i++) {
+        data[i] = bsp_i2c_read_byte(bus, 1);
+    }
+    data[len - 1] = bsp_i2c_read_byte(bus, 0);
     bsp_i2c_stop(bus);
     return true;
 }

@@ -90,4 +90,12 @@ bool bsp_i2c_mem_write(bsp_i2c_bus_t bus, uint8_t dev_addr, uint8_t reg_addr, ui
  */
 bool bsp_i2c_mem_read(bsp_i2c_bus_t bus, uint8_t dev_addr, uint8_t reg_addr, uint8_t *data, uint16_t len);
 
+/**
+ * @brief  直接写/读（不带寄存器地址），用于命令型器件（如 SHT30）
+ * @param  dev_addr 8 位地址（写地址，最低位由函数自动处理）
+ * @retval true 全部字节收到 ACK；false 任一处 NACK
+ */
+bool bsp_i2c_write(bsp_i2c_bus_t bus, uint8_t dev_addr, const uint8_t *data, uint16_t len);
+bool bsp_i2c_read(bsp_i2c_bus_t bus, uint8_t dev_addr, uint8_t *data, uint16_t len);
+
 #endif /* _BSP_I2C_H_ */
