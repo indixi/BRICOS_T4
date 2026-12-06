@@ -47,6 +47,14 @@ bool bsp_uart_reconfig(bsp_uart_port_t port, const bsp_uart_config_t *config);
 void bsp_uart_clear_rx_pending(bsp_uart_port_t port);
 
 /**
+ * @brief  检测并清除接收溢出 (ORE)
+ * @return true: 检测到 ORE 并已清除；false: 无溢出
+ * @note   DMA 只读 DR 不读 SR，ORE 一旦置位就不会自动清除，USART 随之停止产生 RX DMA 请求。
+ *         清除方式为先读 SR 再读 DR；DMA 循环接收期间调用会丢弃 DR 中的 1 个字节。
+ */
+bool bsp_uart_recover_rx_overrun(bsp_uart_port_t port);
+
+/**
  * @brief  初始化系统中所有的串口设备
  * @note   统一配置为: 115200bps, 8位数据, 1位停止, 无校验
  * 需要在 main 函数的硬件初始化阶段被调用

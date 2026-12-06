@@ -282,6 +282,26 @@ void bsp_uart_clear_rx_pending(bsp_uart_port_t port)
     (void)temp;
 }
 
+bool bsp_uart_recover_rx_overrun(bsp_uart_port_t port)
+{
+    USART_TypeDef* uart;
+    volatile uint32_t temp;
+
+    if (port >= BSP_UART_MAX) {
+        return false;
+    }
+
+    uart = s_uart_hw_info[port].uart_base;
+    if ((uart->SR & USART_FLAG_ORE) == 0u) {
+        return false;
+    }
+
+    // 读 SR(上面已读) 后再读 DR，清除 ORE
+    temp = uart->DR;
+    (void)temp;
+    return true;
+}
+
 bool bsp_uart_reconfig(bsp_uart_port_t port, const bsp_uart_config_t *config)
 {
     USART_InitTypeDef USART_InitStructure;

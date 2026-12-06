@@ -162,6 +162,10 @@ static void Init_IM948(void)
     IM948_CtxCmd_19(&s_im948_ctx_1); // 开启数据主动上报
     bsp_delay_ms(100);
     IM948_CtxCmd_40(&s_im948_ctx_1, 2);
+
+    // 与 JY901S 相同：Cmd_19 开启主动上报后 IM948 立即开始发数据，而 DMA 要到这里才启动，
+    // 期间 USART6 早已溢出(ORE)。ORE 不清，USART 不再产生 RX DMA 请求，DMA 开了也收不到数据。
+    bsp_uart_clear_rx_pending(BSP_UART_IMU1);
     bsp_uart_start_dma_rx_circular(BSP_UART_IMU1,
                                    Driver_IMU_GetRxBuf(IMU_IM948),
                                    Driver_IMU_GetBufSize(IMU_IM948));

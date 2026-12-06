@@ -190,6 +190,8 @@ static void vTask_IMU_Core(void *pvParameters)
     imu_data_t data_im948;
     bot_body_state_t fused_imu;
     uint8_t log_divider = 0;
+    uint32_t jy901s_ore_count = 0;
+    uint32_t im948_ore_count = 0;
 
     // 设定 20ms 的绝对轮询节拍 (50Hz)
     TickType_t xLastWakeTime = xTaskGetTickCount();
@@ -198,6 +200,14 @@ static void vTask_IMU_Core(void *pvParameters)
     // 3. 实时闭环运行
     while (1)
     {
+        // ORE 会让 DMA 永久停止搬运，这里检测到就清掉，让接收自行恢复
+        if (bsp_uart_recover_rx_overrun(BSP_UART_IMU2)) {
+            jy901s_ore_count++;
+        }
+        if (bsp_uart_recover_rx_overrun(BSP_UART_IMU1)) {
+            im948_ore_count++;
+        }
+
         // --- 轮询 JY901S ---
         uint16_t remain_1 = bsp_uart_get_dma_rx_remaining(BSP_UART_IMU2);
         Driver_IMU_Poll_DMA_Update(IMU_JY901S, remain_1);
@@ -233,9 +243,14 @@ static void vTask_IMU_Core(void *pvParameters)
                       g_imu_body_frame[IMU_JY901S].quat[0], g_imu_body_frame[IMU_JY901S].quat[1], 
                       g_imu_body_frame[IMU_JY901S].quat[2], g_imu_body_frame[IMU_JY901S].quat[3]);
             
-            LOG_INFO("IMU_IM948  Quat[0:%.2f 1:%.2f 2:%.2f 3:%.2f]", 
-                      g_imu_body_frame[IMU_IM948].quat[0], g_imu_body_frame[IMU_IM948].quat[1], 
+            LOG_INFO("IMU_IM948  Quat[0:%.2f 1:%.2f 2:%.2f 3:%.2f]",
+                      g_imu_body_frame[IMU_IM948].quat[0], g_imu_body_frame[IMU_IM948].quat[1],
                       g_imu_body_frame[IMU_IM948].quat[2], g_imu_body_frame[IMU_IM948].quat[3]);
+
+            // dma_remain 每秒不变说明根本没有字节进来；ore 持续增加说明数据在进但接收跟不上
+            LOG_INFO("IMU rx: JY901S dma_remain=%u ore=%lu | IM948 dma_remain=%u ore=%lu",
+                      (unsigned int)remain_1, (unsigned long)jy901s_ore_count,
+                      (unsigned int)remain_2, (unsigned long)im948_ore_count);
             log_divider = 0;
         }
 
