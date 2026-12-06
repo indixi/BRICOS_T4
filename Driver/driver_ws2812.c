@@ -1,41 +1,42 @@
 #include "driver_ws2812.h"
 
 #include "bsp_delay.h"
-#include "bsp_pwm.h"
+#include "bsp_ws2812.h"
 
 #include <string.h>
 
 #define WS2812_POWER_ON_SETTLE_MS   2U
 #define WS2812_WAIT_IDLE_TIMEOUT_US 3000U
 
+/*
+ * 波形由 bsp_ws2812 产生（TIM8 比较事件 + DMA2 写 GPIO BSRR），一次只刷新一条灯带，
+ * 因此两条灯带共用一个波形缓冲区：每个数据 bit 占一个 uint32_t（BSRR 字）。
+ */
+#define WS2812_MAX_LED_COUNT \
+    ((WS2812_STRIP_1_LED_COUNT > WS2812_STRIP_2_LED_COUNT) ? WS2812_STRIP_1_LED_COUNT : WS2812_STRIP_2_LED_COUNT)
+#define WS2812_WAVE_WORDS           (WS2812_MAX_LED_COUNT * WS2812_BITS_PER_LED)
+
 typedef struct {
-    bsp_pwm_ch_t pwm_ch;
+    bsp_ws2812_lane_t lane;
     uint16_t led_count;
     ws2812_rgb_t *pixel_buf;
-    uint16_t *waveform_buf;
-    uint16_t waveform_len;
 } ws2812_ctx_t;
 
 static ws2812_rgb_t s_strip_1_pixels[WS2812_STRIP_1_LED_COUNT];
 static ws2812_rgb_t s_strip_2_pixels[WS2812_STRIP_2_LED_COUNT];
 
-static uint16_t s_strip_1_waveform[WS2812_STRIP_1_LED_COUNT * WS2812_BITS_PER_LED + WS2812_RESET_SLOT_COUNT];
-static uint16_t s_strip_2_waveform[WS2812_STRIP_2_LED_COUNT * WS2812_BITS_PER_LED + WS2812_RESET_SLOT_COUNT];
+static uint32_t s_wave_words[WS2812_WAVE_WORDS];
 
 static ws2812_ctx_t s_ws2812_ctx[WS2812_STRIP_MAX] = {
     [WS2812_STRIP_1] = {
-        .pwm_ch = BSP_PWM_LED_1,
+        .lane = BSP_WS2812_LANE_1,
         .led_count = WS2812_STRIP_1_LED_COUNT,
-        .pixel_buf = s_strip_1_pixels,
-        .waveform_buf = s_strip_1_waveform,
-        .waveform_len = (WS2812_STRIP_1_LED_COUNT * WS2812_BITS_PER_LED + WS2812_RESET_SLOT_COUNT)
+        .pixel_buf = s_strip_1_pixels
     },
     [WS2812_STRIP_2] = {
-        .pwm_ch = BSP_PWM_LED_2,
+        .lane = BSP_WS2812_LANE_2,
         .led_count = WS2812_STRIP_2_LED_COUNT,
-        .pixel_buf = s_strip_2_pixels,
-        .waveform_buf = s_strip_2_waveform,
-        .waveform_len = (WS2812_STRIP_2_LED_COUNT * WS2812_BITS_PER_LED + WS2812_RESET_SLOT_COUNT)
+        .pixel_buf = s_strip_2_pixels
     }
 };
 
@@ -55,35 +56,20 @@ static ws2812_ctx_t *prv_ws2812_get_ctx(ws2812_strip_t strip)
     return &s_ws2812_ctx[strip];
 }
 
+/* 单一波形引擎：任一灯带在发送（含复位间隔）即视为全部忙 */
 static bool prv_ws2812_any_strip_busy(void)
 {
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_STRIP_MAX; i++) {
-        if (bsp_pwm_is_dma_waveform_busy(s_ws2812_ctx[i].pwm_ch)) {
-            return true;
-        }
-    }
-
-    return false;
+    return bsp_ws2812_is_busy();
 }
 
 static void prv_ws2812_abort_all(void)
 {
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_STRIP_MAX; i++) {
-        bsp_pwm_abort_dma_waveform(s_ws2812_ctx[i].pwm_ch);
-    }
+    bsp_ws2812_abort();
 }
 
 static void prv_ws2812_poll_all(void)
 {
-    uint8_t i;
-
-    for (i = 0U; i < WS2812_STRIP_MAX; i++) {
-        bsp_pwm_poll_dma_waveform(s_ws2812_ctx[i].pwm_ch);
-    }
+    bsp_ws2812_poll();
 }
 
 static bool prv_ws2812_wait_all_idle(uint32_t timeout_us)
@@ -112,36 +98,24 @@ static bool prv_ws2812_wait_all_idle(uint32_t timeout_us)
     return true;
 }
 
-static uint16_t *prv_ws2812_encode_byte(uint16_t *buf, uint8_t value)
-{
-    uint8_t mask;
-
-    for (mask = 0x80U; mask != 0U; mask >>= 1U) {
-        *buf++ = ((value & mask) != 0U) ? WS2812_CCR_BIT_1 : WS2812_CCR_BIT_0;
-    }
-
-    return buf;
-}
-
-static void prv_ws2812_encode_strip(ws2812_ctx_t *ctx)
+/* 按 WS2812 的 GRB 顺序编码到共享缓冲区，返回数据字个数；复位间隔由 bsp_ws2812 负责 */
+static uint16_t prv_ws2812_encode_strip(const ws2812_ctx_t *ctx)
 {
     uint16_t i;
-    uint16_t *buf;
+    uint32_t *buf;
 
     if (ctx == NULL) {
-        return;
+        return 0U;
     }
 
-    buf = ctx->waveform_buf;
+    buf = s_wave_words;
     for (i = 0U; i < ctx->led_count; i++) {
-        buf = prv_ws2812_encode_byte(buf, ctx->pixel_buf[i].g);
-        buf = prv_ws2812_encode_byte(buf, ctx->pixel_buf[i].r);
-        buf = prv_ws2812_encode_byte(buf, ctx->pixel_buf[i].b);
+        buf = bsp_ws2812_encode_byte(ctx->lane, buf, ctx->pixel_buf[i].g);
+        buf = bsp_ws2812_encode_byte(ctx->lane, buf, ctx->pixel_buf[i].r);
+        buf = bsp_ws2812_encode_byte(ctx->lane, buf, ctx->pixel_buf[i].b);
     }
 
-    for (i = 0U; i < WS2812_RESET_SLOT_COUNT; i++) {
-        *buf++ = WS2812_CCR_RESET;
-    }
+    return (uint16_t)(buf - s_wave_words);
 }
 
 bool Driver_WS2812_Init(void)
@@ -151,15 +125,21 @@ bool Driver_WS2812_Init(void)
 
     s_ws2812_last_init_status = WS2812_INIT_STATUS_OK;
 
+    if (!bsp_ws2812_init()) {
+        s_ws2812_last_init_status = WS2812_INIT_STATUS_INVALID_CONFIG;
+        return false;
+    }
+    memset(s_wave_words, 0, sizeof(s_wave_words));
+
     for (i = 0U; i < WS2812_STRIP_MAX; i++) {
         ws2812_ctx_t *ctx = &s_ws2812_ctx[i];
 
-        if ((ctx->led_count == 0U) || !bsp_pwm_supports_dma_waveform(ctx->pwm_ch)) {
+        if ((ctx->led_count == 0U) || (ctx->led_count > WS2812_MAX_LED_COUNT) ||
+            (ctx->lane >= BSP_WS2812_LANE_MAX)) {
             s_ws2812_last_init_status = WS2812_INIT_STATUS_INVALID_CONFIG;
             return false;
         }
 
-        memset(ctx->waveform_buf, 0, (size_t)ctx->waveform_len * sizeof(uint16_t));
         Driver_WS2812_SetAllRGB((ws2812_strip_t)i, power_on_color.r, power_on_color.g, power_on_color.b);
     }
 
@@ -214,13 +194,12 @@ uint16_t Driver_WS2812_GetLedCount(ws2812_strip_t strip)
 
 bool Driver_WS2812_IsBusy(ws2812_strip_t strip)
 {
-    ws2812_ctx_t *ctx = prv_ws2812_get_ctx(strip);
-
-    if (ctx == NULL) {
+    if (prv_ws2812_get_ctx(strip) == NULL) {
         return false;
     }
 
-    return bsp_pwm_is_dma_waveform_busy(ctx->pwm_ch);
+    prv_ws2812_poll_all();
+    return prv_ws2812_any_strip_busy();
 }
 
 bool Driver_WS2812_SetPixelRGB(ws2812_strip_t strip, uint16_t index, uint8_t r, uint8_t g, uint8_t b)
@@ -291,8 +270,7 @@ bool Driver_WS2812_Refresh(ws2812_strip_t strip)
         return false;
     }
 
-    prv_ws2812_encode_strip(ctx);
-    return bsp_pwm_start_dma_waveform(ctx->pwm_ch, ctx->waveform_buf, ctx->waveform_len);
+    return bsp_ws2812_start(ctx->lane, s_wave_words, prv_ws2812_encode_strip(ctx));
 }
 
 bool Driver_WS2812_RefreshBlocking(ws2812_strip_t strip, uint32_t timeout_us)

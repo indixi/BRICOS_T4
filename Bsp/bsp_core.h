@@ -29,10 +29,9 @@ typedef enum {
     BSP_PWM_THRUSTER_6,
     BSP_PWM_THRUSTER_7,
     BSP_PWM_THRUSTER_8,
-    BSP_PWM_SERVO_1,        // 舵机 1-2
+    BSP_PWM_SERVO_1,        // 舵机 1-2 (T4: TIM1 CH1/CH2, PE9/PE11)
     BSP_PWM_SERVO_2,
-    BSP_PWM_LED_1,          // ws2812 RGB LED 1-2
-    BSP_PWM_LED_2,
+    /* WS2812 灯带不再走 PWM：T4 上接 PE5/PE6(TIM9 无 DMA)，由 bsp_ws2812 用 TIM8+DMA2 直写 GPIO */
     BSP_PWM_SEARCHLIGHT_1,        // 探照灯 1-2
     BSP_PWM_SEARCHLIGHT_2,
     BSP_PWM_MAX

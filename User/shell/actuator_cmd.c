@@ -205,7 +205,7 @@ static int prv_parse_led_period_ms(const char *s, uint16_t *out_period_ms)
     return 1;
 }
 
-// 当前两路 WS2812 共用 TIM1，这里按顺序等待每一路发送完成，
+// 两路 WS2812 共用同一个波形引擎(TIM8 + DMA2，见 bsp_ws2812.c)，这里按顺序等待每一路发送完成，
 // 避免第二路启动时把第一路还没发完的波形打断。
 static int prv_ws2812_wait_strip_idle(ws2812_strip_t strip, uint32_t timeout_ms)
 {

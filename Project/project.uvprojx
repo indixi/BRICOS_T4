@@ -734,6 +734,16 @@
               <FilePath>..\Bsp\bsp_pwm.h</FilePath>
             </File>
             <File>
+              <FileName>bsp_ws2812.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Bsp\bsp_ws2812.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_ws2812.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Bsp\bsp_ws2812.h</FilePath>
+            </File>
+            <File>
               <FileName>bsp_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Bsp\bsp_uart.c</FilePath>

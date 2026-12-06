@@ -15,10 +15,7 @@
 #endif
 
 #define WS2812_BITS_PER_LED        24U
-#define WS2812_RESET_SLOT_COUNT    64U
-#define WS2812_CCR_BIT_0           29U
-#define WS2812_CCR_BIT_1           58U
-#define WS2812_CCR_RESET           1U
+/* 波形时序与复位间隔见 Bsp/bsp_ws2812.c（TIM8 + DMA2 直写 GPIO BSRR） */
 
 typedef enum {
     WS2812_STRIP_1 = 0,

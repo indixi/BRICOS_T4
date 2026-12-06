@@ -178,41 +178,9 @@ static const pwm_ch_hw_t pwm_hw_info[BSP_PWM_MAX] = {
         .prescaler = PSC_APB1_1MHZ,
         .period = ARR_50HZ
     },
-    // --- 舵机 1：TIM9 CH1 (PE5) [保持不变] ---
+    // --- 舵机 1：TIM1 CH1 (PE9) -> RN3 -> H4 ---
+    // T4 底板(1128)实际走线：舵机接 TIM1，WS2812 接 TIM9(PE5/PE6，见 bsp_ws2812.c)
     [BSP_PWM_SERVO_1] = {
-        .tim = TIM9,
-        .tim_rcc = RCC_APB2Periph_TIM9,
-        .tim_rcc_cmd = RCC_APB2PeriphClockCmd,
-        .ch = 1,
-        .port = GPIOE,
-        .pin = GPIO_Pin_5,
-        .pin_src = GPIO_PinSource5,
-        .af = GPIO_AF_TIM9,
-        .gpio_rcc = RCC_AHB1Periph_GPIOE,
-        .pwm_oc_init = TIM_OC1Init,
-        .tim_oc_preload_config = TIM_OC1PreloadConfig,
-        .prescaler = PSC_APB2_1MHZ,
-        .period = ARR_50HZ
-    },
-    // --- 舵机 2：TIM9 CH2 (PE6) [保持不变] ---
-    [BSP_PWM_SERVO_2] = {
-        .tim = TIM9,
-        .tim_rcc = RCC_APB2Periph_TIM9,
-        .tim_rcc_cmd = RCC_APB2PeriphClockCmd,
-        .ch = 2,
-        .port = GPIOE,
-        .pin = GPIO_Pin_6,
-        .pin_src = GPIO_PinSource6,
-        .af = GPIO_AF_TIM9,
-        .gpio_rcc = RCC_AHB1Periph_GPIOE,
-        .pwm_oc_init = TIM_OC2Init,
-        .tim_oc_preload_config = TIM_OC2PreloadConfig,
-        .prescaler = PSC_APB2_1MHZ,
-        .period = ARR_50HZ
-    },
-    // --- 灯带 1：TIM1 CH1 (PE9) ---
-    // --- 灯带 1：TIM1 CH1 (PE9)，DMA2 Stream3 / Channel6 ---
-    [BSP_PWM_LED_1] = {
         .tim = TIM1,
         .tim_rcc = RCC_APB2Periph_TIM1,
         .tim_rcc_cmd = RCC_APB2PeriphClockCmd,
@@ -224,23 +192,11 @@ static const pwm_ch_hw_t pwm_hw_info[BSP_PWM_MAX] = {
         .gpio_rcc = RCC_AHB1Periph_GPIOE,
         .pwm_oc_init = TIM_OC1Init,
         .tim_oc_preload_config = TIM_OC1PreloadConfig,
-        .prescaler = PSC_APB2_WS2812,
-        .period = ARR_WS2812,
-        .dma_waveform_capable = true,
-        .dma_stream = DMA2_Stream3,
-        .dma_rcc = RCC_AHB1Periph_DMA2,
-        .dma_channel = DMA_Channel_6,
-        .dma_priority = DMA_Priority_High,
-        .dma_clear_flags = DMA_FLAG_TCIF3 | DMA_FLAG_HTIF3 | DMA_FLAG_TEIF3 | DMA_FLAG_DMEIF3 | DMA_FLAG_FEIF3,
-        .dma_tc_it = DMA_IT_TCIF3,
-        .dma_te_it = DMA_IT_TEIF3,
-        .tim_dma_src = TIM_DMA_CC1,
-        .dma_irqn = DMA2_Stream3_IRQn,
-        .dma_irq_preemption_prio = 6U
+        .prescaler = PSC_APB2_1MHZ,
+        .period = ARR_50HZ
     },
-    // --- 灯带 2：TIM1 CH2 (PE11) ---
-    // --- 灯带 2：TIM1 CH2 (PE11)，DMA2 Stream2 / Channel6 ---
-    [BSP_PWM_LED_2] = {
+    // --- 舵机 2：TIM1 CH2 (PE11) -> RN3 -> H5 ---
+    [BSP_PWM_SERVO_2] = {
         .tim = TIM1,
         .tim_rcc = RCC_APB2Periph_TIM1,
         .tim_rcc_cmd = RCC_APB2PeriphClockCmd,
@@ -252,19 +208,8 @@ static const pwm_ch_hw_t pwm_hw_info[BSP_PWM_MAX] = {
         .gpio_rcc = RCC_AHB1Periph_GPIOE,
         .pwm_oc_init = TIM_OC2Init,
         .tim_oc_preload_config = TIM_OC2PreloadConfig,
-        .prescaler = PSC_APB2_WS2812,
-        .period = ARR_WS2812,
-        .dma_waveform_capable = true,
-        .dma_stream = DMA2_Stream2,
-        .dma_rcc = RCC_AHB1Periph_DMA2,
-        .dma_channel = DMA_Channel_6,
-        .dma_priority = DMA_Priority_High,
-        .dma_clear_flags = DMA_FLAG_TCIF2 | DMA_FLAG_HTIF2 | DMA_FLAG_TEIF2 | DMA_FLAG_DMEIF2 | DMA_FLAG_FEIF2,
-        .dma_tc_it = DMA_IT_TCIF2,
-        .dma_te_it = DMA_IT_TEIF2,
-        .tim_dma_src = TIM_DMA_CC2,
-        .dma_irqn = DMA2_Stream2_IRQn,
-        .dma_irq_preemption_prio = 6U
+        .prescaler = PSC_APB2_1MHZ,
+        .period = ARR_50HZ
     },
     // --- 探照灯 1：TIM12 CH1 (PB14) [保持不变] ---
     [BSP_PWM_SEARCHLIGHT_1] = {

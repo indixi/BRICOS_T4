@@ -25,6 +25,7 @@
 #include "stm32f4xx_conf.h"
 #include "bsp_pwm.h"
 #include "bsp_uart.h"
+#include "bsp_ws2812.h"
 
 /** @addtogroup Template_Project
   * @{
@@ -159,14 +160,10 @@ void DMA1_Stream4_IRQHandler(void)
     bsp_uart_dma_tx_isr_handler(BSP_UART_OPI_NRT);
 }
 
-void DMA2_Stream3_IRQHandler(void)
+// WS2812：TIM8_CH3 -> DMA2 Stream4 传输完成即一帧结束（见 bsp_ws2812.c）
+void DMA2_Stream4_IRQHandler(void)
 {
-    bsp_pwm_dma_waveform_irq_handler(BSP_PWM_LED_1);
-}
-
-void DMA2_Stream2_IRQHandler(void)
-{
-    bsp_pwm_dma_waveform_irq_handler(BSP_PWM_LED_2);
+    bsp_ws2812_irq_handler();
 }
 
 void USART2_IRQHandler(void)
