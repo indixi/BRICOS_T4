@@ -19,8 +19,8 @@ bool Driver_Power_Init(void);
 float Driver_Power_GetVoltage(void);
 
 /**
- * @brief  获取系统总电流
- * @note   (大洋科技提供计算公式) 偏移中值电压为 2.5V
+ * @brief  获取 VCCM 驱动支路电流
+ * @note   R23 = 100 kΩ 时，ISUM_ADC 标称灵敏度为 40 mV/A。
  * @retval 当前电流值 (单位: A)
  */
 float Driver_Power_GetCurrent(void);
