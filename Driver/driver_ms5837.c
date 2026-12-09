@@ -10,8 +10,8 @@
 #define MS5837_CMD_RESET      0x1E
 #define MS5837_CMD_ADC_READ   0x00
 #define MS5837_CMD_PROM_READ  0xA0
-#define MS5837_CMD_CONV_D1    0x48 // D1 压力转换，OSR=256
-#define MS5837_CMD_CONV_D2    0x58 // D2 温度转换，OSR=256
+#define MS5837_CMD_CONV_D1    0x48 // D1 压力转换，OSR=4096
+#define MS5837_CMD_CONV_D2    0x58 // D2 温度转换，OSR=4096
 
 /* =========================================
  * 内部全局变量
@@ -19,6 +19,8 @@
 static uint16_t cal_c[7];               // PROM 出厂校准数据 C0-C6
 static float atmosphere_pressure = 985.0f; // 大气压初始基准，上电第一次读取时修正
 static bool is_first_read = true;       // 首次读取标志
+static bool calibration_valid = false;
+static bool temperature_valid = false;
 
 // MS5837 内部计算变量（因为压力解算强依赖温度转化后的偏差，必须存为全局）
 static int64_t ms5837_dT   = 0;
@@ -81,6 +83,8 @@ static bool readFromMs5837(uint8_t reg_addr, uint16_t *data)
 
 bool Driver_Ms5837_Init(void)
 {
+    calibration_valid = false;
+    temperature_valid = false;
     // 0. 初始化底层 I2C 硬件管脚和时钟
     bsp_i2c_bus_t i2c_bus_list[] = {BSP_I2C_MS5837};
     if (!bsp_i2c_init(i2c_bus_list, 1)) {
@@ -105,12 +109,14 @@ bool Driver_Ms5837_Init(void)
     }
     
     is_first_read = true; // 复位基准压力标志
+    calibration_valid = true;
     return true;
 }
 
-void Driver_Ms5837_Start_Temp_Conversion(void)
+bool Driver_Ms5837_Start_Temp_Conversion(void)
 {
-    bsp_i2c_mem_write(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_CONV_D2, NULL, 0);
+    temperature_valid = false;
+    return calibration_valid && bsp_i2c_mem_write(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_CONV_D2, NULL, 0);
 }
 
 bool Driver_Ms5837_Read_Temp(float *out_temp)
@@ -119,35 +125,31 @@ bool Driver_Ms5837_Read_Temp(float *out_temp)
     int32_t TEMP;
     
     // 读取 ADC 转换结果
-    if (!bsp_i2c_mem_read(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_ADC_READ, buf, 3)) {
+    temperature_valid = false;
+    if (!calibration_valid || !bsp_i2c_mem_read(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_ADC_READ, buf, 3)) {
         return false;
     }
     
     uint32_t D2 = ((uint32_t)buf[0] << 16) | ((uint32_t)buf[1] << 8) | buf[2];
+    if (D2 == 0u || D2 == 0xFFFFFFu) return false;
 
     /* --- 一阶温度补偿运算 (使用 int64_t 自然处理负数，拒绝繁琐的分支) --- */
     ms5837_dT = (int64_t)D2 - ((int64_t)cal_c[5] << 8); 
     TEMP = 2000 + (int32_t)((ms5837_dT * (int64_t)cal_c[6]) / 8388608LL);
 
-    ms5837_OFF  = ((int64_t)cal_c[2] << 16) + (((int64_t)cal_c[4] * ms5837_dT) / 128LL);
-    ms5837_SENS = ((int64_t)cal_c[1] << 15) + (((int64_t)cal_c[3] * ms5837_dT) / 256LL);
+    /* MS5837-02BA 一阶补偿；30BA 的系数和压力缩放不同，不能混用。 */
+    ms5837_OFF  = ((int64_t)cal_c[2] << 17) + (((int64_t)cal_c[4] * ms5837_dT) / 64LL);
+    ms5837_SENS = ((int64_t)cal_c[1] << 16) + (((int64_t)cal_c[3] * ms5837_dT) / 128LL);
 
-    /* --- 二阶温度补偿运算 (针对极低温和高温的修正) --- */
+    /* 02BA 仅在一阶温度低于 20°C 时应用二阶补偿。 */
     int64_t Ti = 0, OFFi = 0, SENSi = 0;
     
     if (TEMP < 2000) // 低于 20°C
     {
-        Ti = (3LL * ms5837_dT * ms5837_dT) / 8589934592LL;
+        Ti = (11LL * ms5837_dT * ms5837_dT) / 34359738368LL;
         int64_t aux = ((int64_t)TEMP - 2000) * ((int64_t)TEMP - 2000);
-        OFFi = (3LL * aux) / 2LL;
-        SENSi = (5LL * aux) / 8LL;
-    }
-    else // 高于或等于 20°C
-    {
-        Ti = (2LL * ms5837_dT * ms5837_dT) / 137438953472LL;
-        int64_t aux = ((int64_t)TEMP - 2000) * ((int64_t)TEMP - 2000);
-        OFFi = aux / 16LL;
-        SENSi = 0;
+        OFFi = (31LL * aux) / 8LL;
+        SENSi = (63LL * aux) / 32LL;
     }
 
     // 应用二阶补偿值
@@ -159,12 +161,13 @@ bool Driver_Ms5837_Read_Temp(float *out_temp)
     if (out_temp) {
         *out_temp = (float)TEMP / 100.0f;
     }
+    temperature_valid = true;
     return true;
 }
 
-void Driver_Ms5837_Start_Pressure_Conversion(void)
+bool Driver_Ms5837_Start_Pressure_Conversion(void)
 {
-    bsp_i2c_mem_write(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_CONV_D1, NULL, 0);
+    return temperature_valid && bsp_i2c_mem_write(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_CONV_D1, NULL, 0);
 }
 
 bool Driver_Ms5837_Read_Pressure_Depth(float *out_press, float *out_depth)
@@ -172,16 +175,17 @@ bool Driver_Ms5837_Read_Pressure_Depth(float *out_press, float *out_depth)
     uint8_t buf[3];
     
     // 读取 ADC 转换结果
-    if (!bsp_i2c_mem_read(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_ADC_READ, buf, 3)) {
+    if (!temperature_valid || !bsp_i2c_mem_read(BSP_I2C_MS5837, MS5837_ADDR, MS5837_CMD_ADC_READ, buf, 3)) {
         return false;
     }
     
     uint32_t D1 = ((uint32_t)buf[0] << 16) | ((uint32_t)buf[1] << 8) | buf[2];
+    if (D1 == 0u || D1 == 0xFFFFFFu) return false;
 
     /* --- 压力运算 (基于前面获取的全局变量 OFF 和 SENS) --- */
-    // P = (D1 * SENS / 2097152 - OFF) / 8192
-    int64_t p_calc = (((int64_t)D1 * ms5837_SENS) / 2097152LL - ms5837_OFF) / 8192LL;
-    float press_mbar = (float)p_calc / 10.0f;
+    // MS5837-02BA: P = (D1 * SENS / 2^21 - OFF) / 2^15，单位为 0.01 mbar
+    int64_t p_calc = (((int64_t)D1 * ms5837_SENS) / 2097152LL - ms5837_OFF) / 32768LL;
+    float press_mbar = (float)p_calc / 100.0f;
 
     /* --- 初始化时记录大气压基准 --- */
     if (is_first_read) 
@@ -195,10 +199,9 @@ bool Driver_Ms5837_Read_Pressure_Depth(float *out_press, float *out_depth)
         *out_press = press_mbar;
     }
     
-    // 计算输出水深 (cm)
-    // 根据流体力学 P = ρgh，在此简化系数为 0.983615
+    // 计算输出水深 (m)，压力单位为 mbar：1 m 水柱对应约 98.3615 mbar。
     if (out_depth) {
-        *out_depth = (press_mbar - atmosphere_pressure) / 0.983615f; 
+        *out_depth = (press_mbar - atmosphere_pressure) / 98.3615f;
     }
     
     return true;

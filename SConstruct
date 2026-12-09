@@ -24,6 +24,8 @@ project = load_keil_project(ROOT_DIR / "Project" / "project.uvprojx", target_nam
 cpp_defines = list(project["defines"])
 if STARTUP_LED_PROBE:
     cpp_defines.append("BRICOS_STARTUP_LED_PROBE")
+if ARGUMENTS.get("DEPTH_TRACE", "0") == "1":
+    cpp_defines.append(("DEPTH_CONTROL_TRACE_ENABLE", 1))
 
 build_root = ROOT_DIR / "build" / "gcc" / "app1" / BUILD_PROFILE
 variant_root = build_root / "worktree"
@@ -50,10 +52,12 @@ common_compile_flags = common_arch_flags + [
     "-g3",
 ]
 
-opt_flags = {
-    "release": "-O2",
-    "debug": "-Og",
-}[BUILD_PROFILE]
+# Keep normal debug stepping (-Og) as the default. OPT=s provides a smaller
+# image for the fixed 96 KiB APP1 slot while retaining -g3 debug symbols.
+opt_level = ARGUMENTS.get("OPT", {"release": "2", "debug": "g"}[BUILD_PROFILE])
+if opt_level not in {"0", "1", "2", "3", "g", "s"}:
+    Exit(f"Unsupported OPT: {opt_level}; use 0, 1, 2, 3, g or s")
+opt_flags = f"-O{opt_level}"
 
 env = Environment(ENV=os.environ)
 env.Replace(
@@ -133,7 +137,9 @@ Help(
             "Examples:",
             "  scons",
             "  scons BUILD=debug",
+            "  scons BUILD=debug OPT=s  # size optimization with -g3 symbols",
             "  scons CROSS_COMPILE=arm-none-eabi-",
+            "  scons DEPTH_TRACE=1  # log each new depth sample and PID/PWM output",
         ]
     )
 )

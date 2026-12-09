@@ -8,6 +8,7 @@
 #include "sys_mode_manager.h"
 #include "sys_monitor.h"
 #include "sys_pid_algo.h"
+#include "sys_depth_control.h"
 
 #include "driver_hydrocore.h"
 #include "driver_imu.h"
@@ -39,11 +40,11 @@
 #define ARMED_ENTRY_SPIN_SPEED           (8.0f)
 #define THRUSTER_INIT_SETTLE_MS          (1000u)
 #define CONTROL_CHECKIN_SLICE_MS         (50u)
-#define DEPTH_CONTROL_MIN_TARGET         (20.0f)
 
 /* 控制器实例 */
 Cascade_PID_t pid_roll, pid_pitch, pid_yaw;
 PID_Controller_t pid_depth;
+static depth_controller_t depth_controller;
 TaskHandle_t Control_Task_Handler = NULL;
 
 typedef struct control_fsm_ctx_s control_fsm_ctx_t;
@@ -131,7 +132,7 @@ static void Reset_All_Controllers(void)
     Reset_Cascade_PID(&pid_roll);
     Reset_Cascade_PID(&pid_pitch);
     Reset_Cascade_PID(&pid_yaw);
-    Reset_PID(&pid_depth);
+    Depth_Controller_Reset(&depth_controller, &pid_depth);
 }
 
 static void Sync_PID_Config(PID_Controller_t *runtime, const PID_Controller_t *config)
@@ -185,30 +186,16 @@ static float PID_Update(PID_Controller_t *pid, float target, float measurement, 
 
 static float Depth_Control_Update(control_fsm_ctx_t *ctx)
 {
-    float target_depth;
-
-    if ((ctx == NULL) || (ctx->params == NULL)) {
-        return 0.0f;
+    depth_control_status_t previous = depth_controller.status;
+    float output = Depth_Controller_Update(&depth_controller, &pid_depth, &ctx->state,
+                                          ctx->target.depth_target_m, ctx->params->failsafe_max_depth,
+                                          (uint32_t)xTaskGetTickCount(), configTICK_RATE_HZ);
+    if (depth_controller.status == DEPTH_CONTROL_FAULT && previous != DEPTH_CONTROL_FAULT) {
+        LOG_ERROR("Depth feedback invalid/stale; depth output disabled");
+    } else if (previous == DEPTH_CONTROL_FAULT && depth_controller.status == DEPTH_CONTROL_ACTIVE) {
+        LOG_INFO("Depth feedback recovered; derivative reset");
     }
-
-    target_depth = ctx->target.depth_target_m;
-    if (target_depth < 0.0f) {
-        target_depth = 0.0f;
-    }
-    if (target_depth > ctx->params->failsafe_max_depth) {
-        target_depth = ctx->params->failsafe_max_depth;
-    }
-
-    if (target_depth < DEPTH_CONTROL_MIN_TARGET) {
-        Reset_PID(&pid_depth);
-        return 0.0f;
-    }
-
-    return PID_Update(&pid_depth,
-                      target_depth,
-                      ctx->state.depth_m,
-                      TASK_CONTROL_PERIOD_S,
-                      0u);
+    return output;
 }
 
 static float Cascade_PID_Update(Cascade_PID_t *pid,
@@ -534,7 +521,7 @@ static void prv_pause_standby_tasks(control_fsm_ctx_t *ctx)
         vTaskSuspend(IMU_Task_Handler);
     }
     if (MS5837_Task_Handler != NULL) {
-        vTaskSuspend(MS5837_Task_Handler);
+        Task_Depth_SetEnabled(false);
     }
     // if (Power_Task_Handler != NULL) {
     //     vTaskSuspend(Power_Task_Handler);
@@ -568,7 +555,7 @@ static void prv_resume_standby_tasks(control_fsm_ctx_t *ctx)
         LOG_INFO("IMU task resumed");
     }
     if (MS5837_Task_Handler != NULL) {
-        vTaskResume(MS5837_Task_Handler);
+        Task_Depth_SetEnabled(true);
         Bot_Task_LastTick_Reset(TASK_ID_MS5837);
         LOG_INFO("MS5837 task resumed");
     }
@@ -817,6 +804,20 @@ static void prv_armed_run(control_fsm_ctx_t *ctx)
         Driver_Thruster_SetSpeed((bsp_pwm_ch_t)(BSP_PWM_THRUSTER_1 + i), ctx->thruster_pwm[i]);
     }
 
+#if DEPTH_CONTROL_TRACE_ENABLE
+    static uint32_t last_depth_sequence;
+    if (depth_controller.status == DEPTH_CONTROL_ACTIVE &&
+        depth_controller.sequence != last_depth_sequence) {
+        last_depth_sequence = depth_controller.sequence;
+        LOG_INFO("Depth seq=%lu dt=%.3f target=%.3f z=%.3f v=%.3f P=%.3f I=%.3f D=%.3f u=%.3f pwm=%u,%u",
+                 (unsigned long)depth_controller.sequence, depth_controller.dt_s,
+                 ctx->target.depth_target_m, ctx->state.depth_m, depth_controller.velocity_mps,
+                 depth_controller.p_term, depth_controller.i_term, depth_controller.d_term, depth_controller.output,
+                 (unsigned)bsp_pwm_get_pulse_us((bsp_pwm_ch_t)(BSP_PWM_THRUSTER_1 + 4)),
+                 (unsigned)bsp_pwm_get_pulse_us((bsp_pwm_ch_t)(BSP_PWM_THRUSTER_1 + 5)));
+    }
+#endif
+
     //LOG_DEBUG("Thruster PWMs: [%.1f, %.1f, %.1f, %.1f, %.1f, %.1f]",
     //          ctx->thruster_pwm[0], ctx->thruster_pwm[1], ctx->thruster_pwm[2],
     //          ctx->thruster_pwm[3], ctx->thruster_pwm[4], ctx->thruster_pwm[5]);
@@ -942,6 +943,10 @@ static void vTask_Control(void *pvParameters)
 
         if ((!ctx.initialized) || (requested_mode != ctx.current_mode)) {
             prv_fsm_transition(&ctx, requested_mode);
+            /* ARMED 进入有秒级等待：刷新快照，并放弃旧调度周期。 */
+            Bot_State_Pull(&ctx.state);
+            Bot_Target_Pull(&ctx.target);
+            xLastWakeTime = xTaskGetTickCount();
         }
 
         if (prv_state_valid(ctx.current_mode)) {
@@ -968,6 +973,8 @@ static void vTask_Control(void *pvParameters)
         if (ctx.current_mode == SYS_MODE_STANDBY) {
             period_ticks = pdMS_TO_TICKS(TASK_CONTROL_STANDBY_PERIOD_MS);
         }
+        TickType_t now = xTaskGetTickCount();
+        if ((TickType_t)(now - xLastWakeTime) >= period_ticks) xLastWakeTime = now;
         vTaskDelayUntil(&xLastWakeTime, period_ticks);
     }
 }

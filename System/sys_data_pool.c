@@ -104,11 +104,22 @@ void Bot_State_Push_IMU(bot_body_state_t *imu_data)
     SYS_EXIT_CRITICAL();
 }
 
-void Bot_State_Push_DepthTemp(float depth, float water_temp)
+void Bot_State_Push_DepthTemp(float depth, float water_temp, uint32_t sample_tick)
 {
     SYS_ENTER_CRITICAL();
     s_bricsbot_state.depth_m = depth;
+    s_bricsbot_state.depth_sample_tick = sample_tick;
+    s_bricsbot_state.depth_sequence++;
+    s_bricsbot_state.depth_valid = true;
     s_bricsbot_sys_state.water_temp_c = water_temp;
+    SYS_EXIT_CRITICAL();
+}
+
+void Bot_State_InvalidateDepth(void)
+{
+    SYS_ENTER_CRITICAL();
+    s_bricsbot_state.depth_valid = false;
+    s_bricsbot_state.depth_generation++;
     SYS_EXIT_CRITICAL();
 }
 

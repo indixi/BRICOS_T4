@@ -4,6 +4,8 @@
 #include "driver_imu.h"
 #include "sys_data_pool.h"
 #include "sys_shell_export.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 /* 大小写不敏感字符串比较 */
 static int prv_streq_ignore_case(const char *a, const char *b)
@@ -61,7 +63,11 @@ static shell_ret_t prv_cmd_depthtemp(shell_cmd_ctx_t *ctx, int argc, char **argv
     if ((argc == 2) && prv_streq_ignore_case(argv[1], "request")) {
         Bot_State_Pull(&body_state);
         Bot_Sys_State_Pull(&sys_state);
-        System_ShellCore_Printf(ctx, "depth=%.3f water_temp=%.2f", body_state.depth_m, sys_state.water_temp_c);
+        uint32_t age_ticks = (uint32_t)xTaskGetTickCount() - body_state.depth_sample_tick;
+        System_ShellCore_Printf(ctx, "depth=%.3f water_temp=%.2f valid=%u seq=%lu age_ms=%lu",
+                               body_state.depth_m, sys_state.water_temp_c, (unsigned)body_state.depth_valid,
+                               (unsigned long)body_state.depth_sequence,
+                               (unsigned long)pdTICKS_TO_MS(age_ticks));
         return SHELL_RET_OK;
     }
 

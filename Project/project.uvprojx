@@ -919,6 +919,11 @@
               <FilePath>..\Task\task_monitor.c</FilePath>
             </File>
             <File>
+              <FileName>task_depth.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Task\task_depth.c</FilePath>
+            </File>
+            <File>
               <FileName>task_sensor.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Task\task_sensor.c</FilePath>
@@ -1038,6 +1043,11 @@
         <Group>
           <GroupName>System</GroupName>
           <Files>
+            <File>
+              <FileName>sys_depth_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\System\sys_depth_control.c</FilePath>
+            </File>
             <File>
               <FileName>sys_data_pool.c</FileName>
               <FileType>1</FileType>

@@ -4,7 +4,9 @@
 #include <string.h>
 
 #define PID_PARAM_MAGIC      ((uint32_t)0x50494450)  // "PIDP"
-#define PID_PARAM_VERSION    ((uint16_t)3)
+#define PID_PARAM_VERSION_CM ((uint16_t)3)
+#define PID_PARAM_VERSION    ((uint16_t)4)  /* 深度、深度 PID 误差单位为 m */
+#define DEFAULT_MAX_DEPTH_M  (1.0f)        /* 当前浅水池目标上限，可通过参数调整 */
 
 typedef struct
 {
@@ -102,9 +104,10 @@ void Driver_PidParam_FillDefault(bot_params_t *params)
                          1.5f, 0.0f, 0.1f, 45.0f, 60.0f,
                          1.0f, 0.0f, 0.08f, 120.0f, 300.0f);
 
-    prv_fill_pid(&params->pid_depth, 3.0f, 0.0f, 0.3f, 50.0f, 500.0f);
+    /* 原 cm 参数的等效米制换算，并非重新整定后的控制参数。 */
+    prv_fill_pid(&params->pid_depth, 300.0f, 0.0f, 30.0f, 0.5f, 500.0f);
 
-    params->failsafe_max_depth = 1000.0f;
+    params->failsafe_max_depth = DEFAULT_MAX_DEPTH_M;
     params->failsafe_low_voltage = 22.0f;
 
 
@@ -141,13 +144,26 @@ bool Driver_PidParam_Load(bot_params_t *out_params)
     bsp_flash_read(PID_PARAM_FLASH_ADDR, (uint8_t *)&blob, sizeof(blob));
 
     if (blob.magic != PID_PARAM_MAGIC) return false;
-    if (blob.version != PID_PARAM_VERSION) return false;
+    if (blob.version != PID_PARAM_VERSION && blob.version != PID_PARAM_VERSION_CM) return false;
     if (blob.payload_len != (uint16_t)sizeof(bot_params_t)) return false;
 
     calc = prv_checksum32((const uint8_t *)&blob.params, sizeof(bot_params_t));
     if (calc != blob.checksum) return false;
 
     memcpy(out_params, &blob.params, sizeof(bot_params_t));
+    if (blob.version == PID_PARAM_VERSION_CM) {
+        /* 仅在加载旧版本时转换；后续保存写 v4，避免重复乘除 100。
+         * 不在启动加载过程中擦写 Flash，也不重置姿态 PID / TAM。
+         */
+        out_params->pid_depth.kp *= 100.0f;
+        out_params->pid_depth.ki *= 100.0f;
+        out_params->pid_depth.kd *= 100.0f;
+        out_params->pid_depth.integral_max *= 0.01f;
+        out_params->failsafe_max_depth *= 0.01f;
+        if (out_params->failsafe_max_depth > DEFAULT_MAX_DEPTH_M) {
+            out_params->failsafe_max_depth = DEFAULT_MAX_DEPTH_M;
+        }
+    }
     prv_clear_runtime_state(out_params);
 
     // 防止读取到不可理喻的推进器数量导致后续数组越界

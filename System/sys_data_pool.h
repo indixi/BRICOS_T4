@@ -35,6 +35,11 @@ typedef struct {
     float acc_z;      /* Z 轴加速度（m/s^2） */
 
     float depth_m;    /* 深度（m） */
+    /* 内部采样元数据；Serialize_Body_Report 显式打包，不增加遥测帧字段。 */
+    uint32_t depth_sample_tick;
+    uint32_t depth_sequence;
+    uint32_t depth_generation; /* 无效/暂停后递增，恢复首拍重置微分 */
+    bool depth_valid;
 } bot_body_state_t;
 
 /* 欧拉角快照结构（按需使用，不直接入池） */
@@ -161,7 +166,8 @@ void Bot_StackWatermark_Pull(bot_stack_watermark_t *out_stack_wm);
 
 /* ------------------------------ Push 接口 ---------------------------------- */
 void Bot_State_Push_IMU(bot_body_state_t *imu_data);
-void Bot_State_Push_DepthTemp(float depth, float water_temp);
+void Bot_State_Push_DepthTemp(float depth, float water_temp, uint32_t sample_tick);
+void Bot_State_InvalidateDepth(void);
 void Bot_State_Push_CabinEnv(float temp, float humi, bool leak);
 void Bot_State_Push_Power(float vol, float cur);
 void Bot_State_Push_SysStatus(float cpu_usage, float chip_temp);

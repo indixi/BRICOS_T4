@@ -5,7 +5,6 @@
 #include "bsp_uart.h"
 #include "bsp_delay.h"
 
-#include "driver_ms5837.h"
 #include "driver_power.h"
 #include "driver_sht30.h"
 #include "driver_imu.h"
@@ -20,7 +19,10 @@
 
 #define CABIN_HUMI_LEAK_THRESHOLD  85.0f  // 舱内湿度大于 85% 判定为漏水预警
 #define IMU_FUSE_RP_DIFF_THRESHOLD_DEG   (8.0f)   // roll/pitch 差值阈值（单位：度）
-#define IMU_FUSE_CONTINUOUS_FAIL_LIMIT    (3u)     // 连续超限次数门限
+#define IMU_TASK_PERIOD_MS                (5u)     // IMU 轮询周期 (200Hz，IM948 上报 100Hz)
+#define IMU_FUSE_FAIL_TIME_MS             (60u)    // 连续超限持续时间门限 (原 3 次 x 20ms)
+#define IMU_FUSE_CONTINUOUS_FAIL_LIMIT    (IMU_FUSE_FAIL_TIME_MS / IMU_TASK_PERIOD_MS)  // 连续超限次数门限
+#define IMU_LOG_PERIOD_MS                 (1000u)  // 姿态日志打印周期
 
 imu_data_t g_imu_body_frame[IMU_MAX_NUM];
 
@@ -36,7 +38,6 @@ TaskHandle_t DHT11_Task_Handler  = NULL;
  * 内部私有任务函数声明 (加 static 防止污染外部命名空间)
  * ============================================================================ */
 static void vTask_IMU_Core(void *pvParameters);
-static void vTask_MS5837_Core(void *pvParameters);
 static void vTask_Power_Core(void *pvParameters);
 static void vTask_DHT11_Core(void *pvParameters);
 
@@ -54,7 +55,7 @@ void Task_Sensor_Init(void)
                 (TaskHandle_t * ) &IMU_Task_Handler);        // 绑定任务句柄
 
     // 创建 MS5837 深度与水温任务
-    xTaskCreate((TaskFunction_t ) vTask_MS5837_Core, 
+    xTaskCreate((TaskFunction_t ) Task_Depth_Core,
                 (const char * ) "Task_MS5837", 
                 (uint16_t       ) MS5837_STK_SIZE, 
                 (void * ) NULL, 
@@ -181,7 +182,7 @@ static void IMU_Fuse(const imu_data_t frames[], bot_body_state_t *out)
 
 /* =========================================================
  * 任务 1：传感器数据获取
- * 加速度、角速度、四元数 50Hz (20ms周期)
+ * 加速度、角速度、四元数 200Hz 轮询 (5ms周期)，IM948 上报 100Hz
  * ========================================================= */
 
 static void vTask_IMU_Core(void *pvParameters)
@@ -189,13 +190,13 @@ static void vTask_IMU_Core(void *pvParameters)
     imu_data_t data_jy901s;
     imu_data_t data_im948;
     bot_body_state_t fused_imu;
-    uint8_t log_divider = 0;
+    uint16_t log_divider = 0;
     uint32_t jy901s_ore_count = 0;
     uint32_t im948_ore_count = 0;
 
-    // 设定 20ms 的绝对轮询节拍 (50Hz)
+    // 设定 5ms 的绝对轮询节拍 (200Hz)，高于 IM948 的 100Hz 上报，避免一个周期内丢帧
     TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xFrequency = pdMS_TO_TICKS(20); 
+    const TickType_t xFrequency = pdMS_TO_TICKS(IMU_TASK_PERIOD_MS);
 
     // 3. 实时闭环运行
     while (1)
@@ -237,7 +238,7 @@ static void vTask_IMU_Core(void *pvParameters)
 
         IMU_Fuse(g_imu_body_frame, &fused_imu);
         Bot_State_Push_IMU(&fused_imu);
-        if(++log_divider >= 50) // 每 50 次循环打印一次日志 (即每 1000ms)
+        if(++log_divider >= (IMU_LOG_PERIOD_MS / IMU_TASK_PERIOD_MS)) // 每 1000ms 打印一次日志
         {
             LOG_INFO("IMU_JY901S Quat[0:%.2f 1:%.2f 2:%.2f 3:%.2f]", 
                       g_imu_body_frame[IMU_JY901S].quat[0], g_imu_body_frame[IMU_JY901S].quat[1], 
@@ -254,7 +255,7 @@ static void vTask_IMU_Core(void *pvParameters)
             log_divider = 0;
         }
 
-        // 严格睡眠 20ms
+        // 严格睡眠 5ms
         Bot_Task_CheckIn_Monitor(TASK_ID_IMU);
         vTaskDelayUntil(&xLastWakeTime, xFrequency);
     }
@@ -262,88 +263,6 @@ static void vTask_IMU_Core(void *pvParameters)
 
 
 
-/* =========================================================
- * 任务 2：MS5837 深度与水温高频任务
- * 架构优化：深度 50Hz (20ms周期)，温度 2.5Hz (每20次更新一次)
- * ========================================================= */
-static void vTask_MS5837_Core(void *pvParameters)
-{
-    
-    uint8_t log_divider = 0;
-    
-    // 局部缓冲与状态变量
-    float cached_temp = 0.0f;
-    float press_val = 0.0f;
-    float depth_val = 0.0f;
-    
-    uint8_t depth_state = 0;
-    uint8_t temp_state = 0;
-    uint8_t temp_count = 0;
-
-    // ---------------------------------------------------------
-    // 2. 初始温度强行获取 (系统刚上电，必须等)
-    // ---------------------------------------------------------
-    Driver_Ms5837_Start_Temp_Conversion();
-    vTaskDelay(pdMS_TO_TICKS(10)); 
-    Driver_Ms5837_Read_Temp(&cached_temp);
-
-    // 设置基础任务节拍：10ms = 100Hz
-    TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xFrequency = pdMS_TO_TICKS(10); 
-
-    // ---------------------------------------------------------
-    // 3. 进入 100Hz 的状态机大循环
-    // ---------------------------------------------------------
-    while (1)
-    {
-        switch (depth_state)
-        {
-            case 0:
-                // 【前半拍】：如果温度转换完成了，趁现在 I2C 空闲赶紧读回来
-                if (temp_state == 2)
-                {
-                    Driver_Ms5837_Read_Temp(&cached_temp);
-                    temp_state = 0; 
-                }
-                
-                // 启动深度转换 (随后交出 CPU 10ms)
-                Driver_Ms5837_Start_Pressure_Conversion();
-                depth_state = 1;
-                break;
-
-            case 1:
-                // 【后半拍】：经过了 10ms 睡眠，深度 ADC 肯定转换完了，读数据
-                Driver_Ms5837_Read_Pressure_Depth(&press_val, &depth_val);
-                
-                Bot_State_Push_DepthTemp(depth_val, cached_temp);
-
-                if (++log_divider >= 50) {
-                    LOG_INFO("MS5837 - Depth: %.2fm, Temp: %.1f C", depth_val, cached_temp);
-                    log_divider = 0;
-                }
-
-                depth_state = 0; // 重置深度状态
-                temp_count++;    // 温度更新倒计时器递增
-
-                // 如果够 20 次了，且总线空闲，启动一次温度转换
-                if (temp_count >= 20)
-                {
-                    if (temp_state == 0) 
-                    {
-                        Driver_Ms5837_Start_Temp_Conversion();
-                        temp_state = 2; // 标记为正在转换，下个 case 0 去读
-                        temp_count = 0;
-                    }
-                }
-                break;
-        }
-
-        Bot_Task_CheckIn_Monitor(TASK_ID_MS5837);
-
-        // 严格的 10ms 节拍推进
-        vTaskDelayUntil(&xLastWakeTime, xFrequency); 
-    }
-}
 /* =========================================================
  * 任务 3：电源电压电流监控任务 (严格周期: 5000ms)
  * ========================================================= */

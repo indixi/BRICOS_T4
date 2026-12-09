@@ -50,5 +50,7 @@ extern TaskHandle_t DHT11_Task_Handler;
  * @note   在 main 函数启动 FreeRTOS 调度器 (vTaskStartScheduler) 之前调用。
  */
 void Task_Sensor_Init(void);
+void Task_Depth_Core(void *argument);
+void Task_Depth_SetEnabled(bool enabled);
 
 #endif /* __TASK_SENSOR_H */
