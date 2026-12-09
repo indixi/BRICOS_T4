@@ -9,7 +9,7 @@
 #include "bsp_pwm.h"
 #include "bsp_uart.h"
 
-#include "driver_dht11.h"
+#include "driver_sht30.h"
 #include "driver_imu.h"
 #include "driver_ms5837.h"
 #include "driver_power.h"
@@ -143,7 +143,13 @@ int main(void)
     } else {
         Main_EarlyPrint("[BOOT] MS5837 failed\r\n");
     }
-
+		
+    Main_EarlyPrint("[BOOT] SHT30 init...\r\n");
+    if (Driver_SHT30_Init()) {
+        Main_EarlyPrint("[BOOT] SHT30 done\r\n");
+    } else {
+        Main_EarlyPrint("[BOOT] SHT30 failed\r\n");
+    }
     if (Driver_Power_Init()) {
         Main_EarlyPrint("[BOOT] Power done\r\n");
     } else {
