@@ -136,20 +136,20 @@ int main(void)
     Main_EarlyPrint("[BOOT] Core services ready\r\n");
 	
     Driver_IMU_Init();
+		Driver_IMU_JY901B_DefaultConfig();   // 上电把 JY901 从 9600 配置成 115200/50Hz
     Main_EarlyPrint("[BOOT] MS5837 init...\r\n");
     if (Driver_Ms5837_Init()) {
         Main_EarlyPrint("[BOOT] MS5837 done\r\n");
     } else {
         Main_EarlyPrint("[BOOT] MS5837 failed\r\n");
     }
-
+		
     Main_EarlyPrint("[BOOT] SHT30 init...\r\n");
     if (Driver_SHT30_Init()) {
         Main_EarlyPrint("[BOOT] SHT30 done\r\n");
     } else {
         Main_EarlyPrint("[BOOT] SHT30 failed\r\n");
     }
-
     if (Driver_Power_Init()) {
         Main_EarlyPrint("[BOOT] Power done\r\n");
     } else {
